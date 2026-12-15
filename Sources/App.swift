@@ -13,11 +13,15 @@ final class SvitloApp: NSObject, NSApplicationDelegate, ObservableObject {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
     private let defaults = UserDefaults.standard
+    private let notifications = OutageNotifications()
+    private var notificationUpdate: Task<Void, Never>?
     @Published private(set) var schedule: Schedule?
     @Published private(set) var group = ""
     @Published private(set) var isRefreshing = false
     @Published private(set) var refreshFailed = false
     @Published private(set) var now = Date.now
+    @Published private(set) var notificationsEnabled = false
+    @Published private(set) var notificationStatus: OutageNotifications.Status = .off
     private var refreshTimer: Timer?
     private var displayTimer: Timer?
 
@@ -33,6 +37,7 @@ final class SvitloApp: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        notificationsEnabled = defaults.bool(forKey: "notificationsEnabled")
         group = defaults.string(forKey: "group") ?? ""
         if !Schedule.groups.contains(group) { group = "" }
         if let data = defaults.data(forKey: "schedule") {
@@ -49,6 +54,7 @@ final class SvitloApp: NSObject, NSApplicationDelegate, ObservableObject {
         configurePanel()
 
         updateDisplay()
+        syncNotifications()
         refresh()
         refreshTimer = Timer.scheduledTimer(timeInterval: 300, target: self,
             selector: #selector(refresh), userInfo: nil, repeats: true)
@@ -82,6 +88,7 @@ final class SvitloApp: NSObject, NSApplicationDelegate, ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
+        if notificationsEnabled { syncNotifications() }
     }
 
     @objc func refresh() {
@@ -102,6 +109,7 @@ final class SvitloApp: NSObject, NSApplicationDelegate, ObservableObject {
                 }
                 let updated = try ScheduleParser.parse(String(decoding: data, as: UTF8.self))
                 schedule = updated
+                if notificationsEnabled { syncNotifications() }
                 defaults.set(try JSONEncoder().encode(updated), forKey: "schedule")
                 refreshFailed = false
             } catch {
@@ -126,6 +134,26 @@ final class SvitloApp: NSObject, NSApplicationDelegate, ObservableObject {
         group = selected
         defaults.set(selected, forKey: "group")
         updateDisplay()
+        if notificationsEnabled { syncNotifications() }
+    }
+
+    func setNotificationsEnabled(_ enabled: Bool) {
+        notificationsEnabled = enabled
+        defaults.set(enabled, forKey: "notificationsEnabled")
+        syncNotifications(requestPermission: enabled)
+    }
+
+    private func syncNotifications(requestPermission: Bool = false) {
+        let previous = notificationUpdate
+        notificationUpdate = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            self.notificationStatus = await self.notifications.synchronize(
+                schedule: self.schedule, group: self.group,
+                enabled: self.notificationsEnabled, requestPermission: requestPermission
+            )
+            self.updateDisplay()
+        }
     }
 
     func schedule(on date: Date) -> GroupSchedule {

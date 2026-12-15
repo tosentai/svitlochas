@@ -210,6 +210,11 @@ struct SchedulePanel: View {
                 .accessibilityLabel("Оновити графік")
 
                 Menu {
+                    Toggle("Сповіщення за 15 хв", isOn: Binding(
+                        get: { app.notificationsEnabled },
+                        set: { app.setNotificationsEnabled($0) }
+                    ))
+                    Divider()
                     Button {
                         NSWorkspace.shared.open(Schedule.source)
                     } label: {
@@ -229,9 +234,23 @@ struct SchedulePanel: View {
                 .help("Додаткові дії")
                 .accessibilityLabel("Додаткові дії")
             }
+            if app.notificationsEnabled, let notificationMessage {
+                Text(notificationMessage)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.primary.opacity(0.70))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text("Зроблено tosentai")
                 .font(.system(size: 11))
                 .foregroundStyle(.primary.opacity(0.70))
+        }
+    }
+
+    private var notificationMessage: String? {
+        switch app.notificationStatus {
+        case .needsPermission: return "Дозвольте сповіщення в параметрах macOS."
+        case .unavailable: return "Сповіщення не вдалося запланувати."
+        case .off, .active: return nil
         }
     }
 
